@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "canis-majoris-bot",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-22",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "preview_urls": true,
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true
+    }
+  },
+  "vars": {
+    "DISCORD_APPLICATION_ID": "1584881885438546036",
+    "DISCORD_PUBLIC_KEY": "a62ab51ded69ad69b74d0b274b136e4974aa761aa6f084e741bce3bb7b665064",
+    "DISCORD_TEST_GUILD_ID": "1584906854205489224",
+    //Todo penser à changer l'ID sur le vrai serveur, ID serveur Test
+    "DISCORD_OFFICER_ROLE_ID": "1585306808426303629"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "canis-majoris-db",
+      "database_id": "530a8894-fb54-401a-a4df-a735076e6a76"
+    }
+  ]
+}

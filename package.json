@@ -1,0 +1,27 @@
+{
+  "name": "canis-majoris-bot",
+  "version": "1.0.0",
+  "description": "Bot Discord de la guilde Canis majoris FR pour le suivi des Guerres territoriales (TW).",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MaximeG44270/canis-majoris-bot.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/MaximeG44270/canis-majoris-bot/issues"
+  },
+  "homepage": "https://github.com/MaximeG44270/canis-majoris-bot#readme",
+  "devDependencies": {
+    "wrangler": "^4.176.2"
+  },
+  "dependencies": {
+    "tweetnacl": "^1.0.3"
+  }
+}
