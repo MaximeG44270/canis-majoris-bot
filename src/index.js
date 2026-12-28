@@ -162,7 +162,7 @@ function createFirstWarModal() {
   };
 }
 
-function createGpModal(draftId) {
+function createGpModal(draftId, war = null) {
   return {
     custom_id: `tw_add_gp:${draftId}`,
     title: "Puissance de la guilde",
@@ -177,6 +177,7 @@ function createGpModal(draftId) {
           required: true,
           max_length: 20,
           placeholder: "Exemple : 2450000000",
+          value: war ? String(war.canis_gp) : undefined,
         }],
       },
       {
@@ -189,6 +190,65 @@ function createGpModal(draftId) {
           required: true,
           max_length: 20,
           placeholder: "Exemple : 2400000000",
+          value: war ? String(war.opponent_gp) : undefined,
+        }],
+      },
+    ],
+  };
+}
+
+function createWarEditModal(war) {
+  return {
+    custom_id: `tw_edit_first:${war.id}`,
+    title: `Modifier la WAR #${war.id}`,
+    components: [
+      {
+        type: 1,
+        components: [{
+          type: 4,
+          custom_id: "opponent_guild",
+          label: "Guilde adverse",
+          style: 1,
+          required: true,
+          max_length: 100,
+          value: war.opponent_guild,
+        }],
+      },
+      {
+        type: 1,
+        components: [{
+          type: 4,
+          custom_id: "battle_date",
+          label: "Date de la TW (JJMMAAAA)",
+          style: 1,
+          required: true,
+          min_length: 8,
+          max_length: 8,
+          value: war.battle_date.split("-").reverse().join(""),
+        }],
+      },
+      {
+        type: 1,
+        components: [{
+          type: 4,
+          custom_id: "canis_score",
+          label: "Score Canis Majoris",
+          style: 1,
+          required: true,
+          max_length: 20,
+          value: String(war.canis_score),
+        }],
+      },
+      {
+        type: 1,
+        components: [{
+          type: 4,
+          custom_id: "opponent_score",
+          label: "Score guilde adverse",
+          style: 1,
+          required: true,
+          max_length: 20,
+          value: String(war.opponent_score),
         }],
       },
     ],
@@ -283,7 +343,7 @@ function createHistoryMessage(
   };
 }
 
-function createWarDetailMessage(war) {
+function createWarDetailMessage(war, officer = false) {
   const victory = war.canis_score > war.opponent_score;
   const difference = Math.abs(war.canis_score - war.opponent_score);
 
@@ -300,7 +360,7 @@ function createWarDetailMessage(war) {
       name: "⚔️ Confrontation",
       value:
         `**Canis Majoris** contre **${war.opponent_guild}**\n` +
-        `Date : **${formatDateFr(war.battle_date)}**`,
+        `Date : **${formatDateFr(war.battle_date)}**\n\n`,
     },
     {
       name: "📊 Scores",
@@ -351,6 +411,25 @@ function createWarDetailMessage(war) {
           text: "CANIS MAJORIS FR • HISTORIQUE DES GUERRES",
         },
       }],
+      components: officer
+        ? [{
+            type: 1,
+            components: [
+              {
+                type: 2,
+                style: 1,
+                label: "Modifier",
+                custom_id: `tw_edit:${war.id}`,
+              },
+              {
+                type: 2,
+                style: 4,
+                label: "Supprimer",
+                custom_id: `tw_delete:${war.id}`,
+              },
+            ],
+          }]
+        : [],
     },
   };
 }
@@ -435,7 +514,7 @@ async function getValidDraft(db, draftId, interaction) {
     await database.deleteWarDraft(db, draftId);
 
     return {
-      error: "⌛ Ce formulaire a expiré. Lance `/tw ajouter` pour recommencer.",
+      error: "⌛ e formulaire a expiré. Recommence l'opération depuis l'historique des TW.",
     };
   }
 
@@ -454,6 +533,65 @@ async function confirmWar(db, draft, interaction) {
     canisGp: draft.canis_gp,
     opponentGp: draft.opponent_gp,
   };
+
+  const deleteDraft = db.prepare(`
+    DELETE FROM war_drafts
+    WHERE id = ?
+  `).bind(draft.id);
+
+  if (draft.war_id) {
+    const updateWar = db.prepare(`
+      UPDATE territorial_wars
+      SET
+        opponent_guild = ?,
+        battle_date = ?,
+        canis_score = ?,
+        opponent_score = ?,
+        canis_gp = ?,
+        opponent_gp = ?,
+        updated_by_discord_id = ?,
+        updated_by_display_name = ?,
+        updated_at = ?
+      WHERE id = ?
+    `).bind(
+      draft.opponent_guild,
+      draft.battle_date,
+      draft.canis_score,
+      draft.opponent_score,
+      draft.canis_gp,
+      draft.opponent_gp,
+      actor.id,
+      actor.displayName,
+      now,
+      draft.war_id
+    );
+
+    const insertAudit = db.prepare(`
+      INSERT INTO war_audit_logs (
+        war_id,
+        operation,
+        actor_discord_id,
+        actor_display_name,
+        occurred_at,
+        details_json
+      )
+      VALUES (?, 'UPDATE', ?, ?, ?, ?)
+    `).bind(
+      draft.war_id,
+      actor.id,
+      actor.displayName,
+      now,
+      JSON.stringify(details)
+    );
+
+    await db.batch([
+      updateWar,
+      insertAudit,
+      deleteDraft,
+    ]);
+
+    return;
+  }
 
   const insertWar = db.prepare(`
     INSERT INTO territorial_wars (
@@ -496,11 +634,6 @@ async function confirmWar(db, draft, interaction) {
     now,
     JSON.stringify(details)
   );
-
-  const deleteDraft = db.prepare(`
-    DELETE FROM war_drafts
-    WHERE id = ?
-  `).bind(draft.id);
 
   await db.batch([
     insertWar,
@@ -628,7 +761,6 @@ export default {
       }
     }
 
-    // Première étape : réception des informations de la TW
     if (
       interaction.type === 5 &&
       interaction.data.custom_id === "tw_add_first"
@@ -637,6 +769,104 @@ export default {
         return jsonResponse(
           ephemeralMessage("⛔ Cette action est réservée aux officiers.")
         );
+      }
+    
+      const values = getModalValues(interaction.data.components);
+    
+      const opponentGuild = values.opponent_guild;
+      const battleDate = parseFrenchDate(values.battle_date);
+      const canisScore = parseScore(values.canis_score);
+      const opponentScore = parseScore(values.opponent_score);
+    
+      if (!opponentGuild) {
+        return jsonResponse(
+          ephemeralMessage("❌ Le nom de la guilde adverse est obligatoire.")
+        );
+      }
+    
+      if (!battleDate) {
+        return jsonResponse(
+          ephemeralMessage("❌ La date est invalide. Utilise le format JJMMAAAA, par exemple 23122026.")
+        );
+      }
+    
+      if (canisScore === null || opponentScore === null) {
+        return jsonResponse(
+          ephemeralMessage("❌ Les deux scores doivent être des nombres entiers positifs ou nuls.")
+        );
+      }
+    
+      if (canisScore === opponentScore) {
+        return jsonResponse(
+          ephemeralMessage("❌ Un match nul n'est pas autorisé. Vérifie les deux scores.")
+        );
+      }
+    
+      const now = new Date();
+      const draftId = crypto.randomUUID().replace(/-/g, "");
+    
+      try {
+        await database.createWarDraft(env.DB, {
+          id: draftId,
+          war_id: null,
+          guild_id: interaction.guild_id,
+          user_discord_id: getOfficerIdentity(interaction).id,
+          opponent_guild: opponentGuild,
+          battle_date: battleDate,
+          canis_score: canisScore,
+          opponent_score: opponentScore,
+          created_at: now.toISOString(),
+          expires_at: new Date(now.getTime() + 15 * 60 * 1000).toISOString(),
+        });
+      } catch (error) {
+        console.error("Erreur création brouillon TW :", error);
+      
+        return jsonResponse(
+          ephemeralMessage("❌ Une erreur est survenue lors de la préparation de la TW. Réessaie.")
+        );
+      }
+    
+      return jsonResponse({
+        type: 4,
+        data: {
+          content:
+            "✅ **Première étape terminée !**\n\n" +
+            `Guilde adverse : **${opponentGuild}**\n` +
+            `Date : **${formatDateFr(battleDate)}**\n` +
+            `Score Canis Majoris : **${formatNumberFr(canisScore)}**\n` +
+            `Score adverse : **${formatNumberFr(opponentScore)}**\n\n` +
+            "Clique sur **Continuer** pour renseigner les deux GP.",
+          flags: 64,
+          components: [{
+            type: 1,
+            components: [{
+              type: 2,
+              style: 1,
+              label: "Continuer",
+              custom_id: `tw_continue:${draftId}`,
+            }],
+          }],
+        },
+      });
+    }
+
+    // Première étape : réception des informations de la TW
+    if (
+      interaction.type === 5 &&
+      interaction.data.custom_id.startsWith("tw_edit_first:")
+    ) {
+      if (!isOfficer(interaction, env)) {
+        return jsonResponse(
+          ephemeralMessage("⛔ Cette action est réservée aux officiers.")
+        );
+      }
+    
+      const warId = Number(
+        interaction.data.custom_id.slice("tw_edit_first:".length)
+      );
+    
+      if (!Number.isSafeInteger(warId) || warId <= 0) {
+        return jsonResponse(ephemeralMessage("❌ Identifiant de WAR invalide."));
       }
 
       const values = getModalValues(interaction.data.components);
@@ -676,6 +906,7 @@ export default {
       try {
         await database.createWarDraft(env.DB, {
           id: draftId,
+          war_id: warId,
           guild_id: interaction.guild_id,
           user_discord_id: interaction.member.user.id,
           opponent_guild: opponentGuild,
@@ -728,29 +959,48 @@ export default {
           ephemeralMessage("⛔ Cette action est réservée aux officiers.")
         );
       }
-
+    
       const draftId = interaction.data.custom_id.slice(
         "tw_continue:".length
       );
-
+    
       try {
         const { draft, error } = await getValidDraft(
           env.DB,
           draftId,
           interaction
         );
-
+      
         if (error) {
+          console.error("Erreur validation brouillon TW :", error);
           return jsonResponse(ephemeralMessage(error));
         }
+      
+        const war = draft.war_id
+          ? await database.getWarById(env.DB, draft.war_id)
+          : null;
 
+        if (draft.war_id && !war) {
+          return jsonResponse(
+            ephemeralMessage("❌ La TW à modifier est introuvable.")
+          );
+        }
+
+        const modal = createGpModal(draftId, war);
+      
+        console.log("Ouverture formulaire GP :", {
+          draftId,
+          warId: draft.war_id,
+          userId: draft.user_discord_id,
+        });
+      
         return jsonResponse({
           type: 9,
-          data: createGpModal(draftId),
+          data: modal,
         });
       } catch (error) {
-        console.error("Erreur récupération brouillon TW :", error);
-
+        console.error("Erreur ouverture formulaire GP :", error);
+      
         return jsonResponse(
           ephemeralMessage("❌ Impossible d'ouvrir la deuxième étape. Réessaie.")
         );
@@ -804,7 +1054,8 @@ export default {
         const duplicate = await database.findDuplicateWar(
           env.DB,
           draft.opponent_guild,
-          draft.battle_date
+          draft.battle_date,
+          draft.war_id ?? null
         );
 
         if (duplicate) {
@@ -858,6 +1109,49 @@ export default {
       }
     }
 
+    // Ouverture du formulaire de modification d'une WAR
+    if (
+      interaction.type === 3 &&
+      interaction.data.custom_id.startsWith("tw_edit:")
+    ) {
+      if (!isOfficer(interaction, env)) {
+        return jsonResponse(
+          ephemeralMessage("⛔ Cette action est réservée aux officiers.")
+        );
+      }
+    
+      const warId = Number(
+        interaction.data.custom_id.slice("tw_edit:".length)
+      );
+    
+      if (!Number.isSafeInteger(warId) || warId <= 0) {
+        return jsonResponse(
+          ephemeralMessage("❌ Identifiant de WAR invalide.")
+        );
+      }
+    
+      try {
+        const war = await database.getWarById(env.DB, warId);
+      
+        if (!war) {
+          return jsonResponse(
+            ephemeralMessage("❌ Cette WAR est introuvable.")
+          );
+        }
+      
+        return jsonResponse({
+          type: 9,
+          data: createWarEditModal(war),
+        });
+      } catch (error) {
+        console.error("Erreur ouverture modification WAR :", error);
+      
+        return jsonResponse(
+          ephemeralMessage("❌ Impossible d'ouvrir le formulaire de modification.")
+        );
+      }
+    }
+
     // Affichage du détail d'une WAR
     if (
       interaction.type === 3 &&
@@ -882,12 +1176,76 @@ export default {
           );
         }
       
-        return jsonResponse(createWarDetailMessage(war));
+        return jsonResponse(
+          createWarDetailMessage(war, isOfficer(interaction, env))
+        );
       } catch (error) {
         console.error("Erreur affichage détail WAR :", error);
       
         return jsonResponse(
           ephemeralMessage("❌ Impossible de charger le détail de cette WAR.")
+        );
+      }
+    }
+
+    if (
+      interaction.type === 3 &&
+      interaction.data.custom_id.startsWith("tw_delete:")
+    ) {
+      if (!isOfficer(interaction, env)) {
+        return jsonResponse(
+          ephemeralMessage("⛔ Cette action est réservée aux officiers.")
+        );
+      }
+    
+      const warId = Number(
+        interaction.data.custom_id.slice("tw_delete:".length)
+      );
+    
+      if (!Number.isSafeInteger(warId) || warId <= 0) {
+        return jsonResponse(ephemeralMessage("❌ Identifiant de WAR invalide."));
+      }
+    
+      try {
+        const war = await database.getWarById(env.DB, warId);
+      
+        if (!war) {
+          return jsonResponse(ephemeralMessage("❌ Cette WAR est introuvable."));
+        }
+      
+        await database.deleteWar(env.DB, warId);
+      
+        const actor = getOfficerIdentity(interaction);
+      
+        await database.createAuditLog(env.DB, {
+          warId,
+          operation: "DELETE",
+          actorDiscordId: actor.id,
+          actorDisplayName: actor.displayName,
+          occurredAt: new Date().toISOString(),
+          details: {
+            opponentGuild: war.opponent_guild,
+            battleDate: war.battle_date,
+            canisScore: war.canis_score,
+            opponentScore: war.opponent_score,
+            canisGp: war.canis_gp,
+            opponentGp: war.opponent_gp,
+          },
+        });
+      
+        return jsonResponse({
+          type: 7,
+          data: {
+            content: `🗑️ La guerre contre **${war.opponent_guild}** a été supprimée.`,
+            embeds: [],
+            components: [],
+          },
+        });
+      } catch (error) {
+        console.error("Erreur suppression WAR :", error);
+      
+        return jsonResponse(
+          ephemeralMessage("❌ Impossible de supprimer cette WAR.")
         );
       }
     }
@@ -985,7 +1343,9 @@ export default {
           type: 7,
           data: {
             content:
-              "✅ **Guerre territoriale enregistrée avec succès !**\n\n" +
+            (draft.war_id
+              ? "✅ **Guerre territoriale modifiée avec succès !**\n\n"
+              : "✅ **Guerre territoriale enregistrée avec succès !**\n\n") +
               `Confrontation : Canis Majoris contre **${draft.opponent_guild}**\n` +
               `Date : **${formatDateFr(draft.battle_date)}**`,
             embeds: [],

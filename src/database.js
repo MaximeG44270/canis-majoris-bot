@@ -145,9 +145,10 @@ export async function createWarDraft(db, draft) {
         canis_score,
         opponent_score,
         created_at,
-        expires_at
+        expires_at,
+        war_id
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     .bind(
       draft.id,
@@ -158,7 +159,8 @@ export async function createWarDraft(db, draft) {
       draft.canis_score,
       draft.opponent_score,
       draft.created_at,
-      draft.expires_at
+      draft.expires_at,
+      draft.war_id ?? null
     )
     .run();
 }
@@ -197,16 +199,24 @@ export async function deleteWarDraft(db, id) {
     .run();
 }
 
-export async function findDuplicateWar(db, opponentGuild, battleDate) {
-  return await db
-    .prepare(`
-      SELECT *
-      FROM territorial_wars
-      WHERE LOWER(TRIM(opponent_guild)) = LOWER(TRIM(?))
-        AND battle_date = ?
-      ORDER BY id DESC
-      LIMIT 1
-    `)
-    .bind(opponentGuild, battleDate)
+
+export async function findDuplicateWar(
+  db,
+  opponentGuild,
+  battleDate,
+  excludeWarId = null
+) {
+  const query = db.prepare(`
+    SELECT *
+    FROM territorial_wars
+    WHERE LOWER(TRIM(opponent_guild)) = LOWER(TRIM(?))
+      AND battle_date = ?
+      AND (? IS NULL OR id != ?)
+    ORDER BY id DESC
+    LIMIT 1
+  `);
+
+  return await query
+    .bind(opponentGuild, battleDate, excludeWarId, excludeWarId)
     .first();
 }
